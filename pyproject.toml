@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "outer-ridge-suite"
+version = "2.2.0"
+description = "Zero-search Negative-Space Impossibility-Manifold Carver, Two-Stage BVAM Felid Reaction-Diffusion Simulator, and UCSD Inverted Turing / Context-Cage Diagnostics"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+  { name = "Jacob Dishongh" }
+]
+dependencies = []
+
+[project.scripts]
+outer-ridge = "outer_ridge_suite.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["*"]
