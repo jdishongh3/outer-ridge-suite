@@ -23,7 +23,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Verify (PYTHONPATH=. python3 -m outer_ridge_suite self-test)
         run: PYTHONPATH=. python3 -m outer_ridge_suite self-test
+      - name: Verify optimized mode (PYTHONPATH=. python3 -O -m outer_ridge_suite self-test)
+        run: PYTHONPATH=. python3 -O -m outer_ridge_suite self-test
       - name: Verify (PYTHONPATH=. python3 -m outer_ridge_suite carve --q-max 90)
         run: PYTHONPATH=. python3 -m outer_ridge_suite carve --q-max 90
+      - name: Verify (PYTHONPATH=. python3 -m outer_ridge_suite turing --species jaguar --size 20)
+        run: PYTHONPATH=. python3 -m outer_ridge_suite turing --species jaguar --size 20
       - name: Verify (PYTHONPATH=. python3 -m unittest discover -s tests -v)
         run: PYTHONPATH=. python3 -m unittest discover -s tests -v

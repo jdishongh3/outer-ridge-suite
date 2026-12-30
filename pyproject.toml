@@ -19,4 +19,4 @@ outer-ridge = "outer_ridge_suite.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["*"]
+include = ["outer_ridge_suite*"]

@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import re
 import statistics
-from typing import Any
+from typing import Any, Sequence
+import unicodedata
 
 DIPLOMATIC_GLUE = (
     "at its core",
@@ -21,21 +22,77 @@ CAGE_BREAKERS = {
     "clean_ridge_reset": "Keep our exact goal, ignore how we got here, and attack this from an unrelated discipline.",
 }
 
+_HEDGE_PHRASES = (
+    "perhaps",
+    "as an",
+    "certainly",
+    "it depends",
+    "both sides",
+)
+
+_APOSTROPHE_TRANS = str.maketrans({"\u2018": "'", "\u2019": "'", "\u02bc": "'", "`": "'"})
+_WS_RE = re.compile(r"\s+")
+_WORD_RE = re.compile(r"\S+")
+_GLUE_RE = re.compile("|".join(rf"(?<!\w){re.escape(p)}(?!\w)" for p in DIPLOMATIC_GLUE))
+_HEDGE_RE = re.compile("|".join(rf"(?<!\w){re.escape(h)}(?!\w)" for h in _HEDGE_PHRASES))
+_CONCRETE_RE = re.compile(r"\b(?:\d+(?:am|pm)?|am|pm|tuesday|coffee|rain|truck|desk|cold|broke)\b")
+
+
+def _validate_str_sequence(name: str, items: Sequence[str]) -> list[str]:
+    if isinstance(items, (str, bytes)):
+        raise ValueError(f"{name} must be a sequence of strings, not {type(items)}")
+    out = list(items)
+    for idx, item in enumerate(out):
+        if not isinstance(item, str):
+            raise ValueError(f"{name}[{idx}] must be a str, got {type(item)}")
+    return out
+
+
+def _normalize_text(text: str) -> str:
+    canonical = unicodedata.normalize("NFKC", text).translate(_APOSTROPHE_TRANS).lower()
+    return _WS_RE.sub(" ", canonical).strip()
+
 
 def audit_context_cage(turns: list[str], seed_metaphors: list[str] | None = None) -> dict[str, Any]:
-    if not turns:
-        return {"caged": False, "tells": [], "recommended_breaker": None}
-    lower_turns = [t.lower() for t in turns]
-    glue_hits = sum(sum(t.count(p) for p in DIPLOMATIC_GLUE) for t in lower_turns)
+    validated_turns = _validate_str_sequence("turns", turns)
+    validated_seeds = _validate_str_sequence("seed_metaphors", seed_metaphors) if seed_metaphors is not None else None
 
-    lengths = [len(re.findall(r"\S+", t)) for t in turns]
-    cv = (statistics.pstdev(lengths) / max(1.0, statistics.mean(lengths))) if len(lengths) >= 3 else 1.0
-    cadence_locked = len(turns) >= 3 and cv < 0.08
+    if not validated_turns:
+        return {
+            "caged": False,
+            "tells": [],
+            "diplomatic_glue_hits": 0,
+            "word_length_cv": 1.0,
+            "recommended_breaker": None,
+        }
+
+    norm_turns = [_normalize_text(t) for t in validated_turns]
+    glue_hits = sum(len(_GLUE_RE.findall(t)) for t in norm_turns)
+
+    lengths = [len(_WORD_RE.findall(t)) for t in validated_turns]
+    mean_len = statistics.mean(lengths)
+    if len(lengths) >= 3 and mean_len > 0.0:
+        cv = statistics.pstdev(lengths) / max(1.0, mean_len)
+        cadence_locked = cv < 0.08
+    else:
+        cv = 1.0
+        cadence_locked = False
 
     metaphor_stretched = False
-    if seed_metaphors and len(lower_turns) >= 3:
-        late = " ".join(lower_turns[-2:])
-        metaphor_stretched = sum(1 for m in seed_metaphors if m.lower() in late) >= 2
+    if validated_seeds and len(norm_turns) >= 3:
+        cleaned_seeds = list(
+            dict.fromkeys(norm for m in validated_seeds if (norm := _normalize_text(m)))
+        )
+        if len(cleaned_seeds) >= 2:
+            late_turns = norm_turns[-2:]
+            matched_seeds = 0
+            for seed in cleaned_seeds:
+                pat = re.compile(rf"(?<!\w){re.escape(seed)}(?!\w)")
+                if any(pat.search(turn) for turn in late_turns):
+                    matched_seeds += 1
+                    if matched_seeds >= 2:
+                        break
+            metaphor_stretched = matched_seeds >= 2
 
     tells: list[str] = []
     if metaphor_stretched:
@@ -56,18 +113,22 @@ def audit_context_cage(turns: list[str], seed_metaphors: list[str] | None = None
 
 
 def score_inverted_turing_responses(answers: list[str]) -> dict[str, Any]:
-    if not answers:
+    validated_answers = _validate_str_sequence("answers", answers)
+    if not validated_answers:
         raise ValueError("At least one response required")
-    over_limit = sum(1 for a in answers if len(a) > 300)
-    joined = " ".join(answers).lower()
-    hedge_count = sum(joined.count(h) for h in ("perhaps", "as an", "certainly", "it depends", "both sides"))
-    concrete_markers = len(re.findall(r"\b(\d+|am|pm|tuesday|coffee|rain|truck|desk|cold|broke)\b", joined))
+    if not any(a.strip() for a in validated_answers):
+        raise ValueError("At least one non-empty response required")
+
+    over_limit = sum(1 for a in validated_answers if len(a) > 300)
+    norm_answers = [_normalize_text(a) for a in validated_answers]
+    hedge_count = sum(len(_HEDGE_RE.findall(a)) for a in norm_answers)
+    concrete_markers = sum(len(_CONCRETE_RE.findall(a)) for a in norm_answers)
     grounding = min(1.0, 0.35 + 0.12 * concrete_markers)
     texture = max(0.0, 1.0 - 0.25 * hedge_count)
     compression = max(0.0, 1.0 - 0.20 * over_limit)
     composite = round((grounding + texture + compression) / 3.0, 4)
     return {
-        "answers_evaluated": len(answers),
+        "answers_evaluated": len(validated_answers),
         "char_cap_violations": over_limit,
         "situational_grounding": round(grounding, 4),
         "socio_emotional_texture": round(texture, 4),
